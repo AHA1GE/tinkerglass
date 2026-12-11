@@ -302,6 +302,7 @@ static uint8_t  g_pk_armed;     /* ring left armed by the last packed stream (IQ
 static uint32_t g_pk_peak;      /* level of the last full frame */
 static uint32_t g_pk_rd;        /* its read offset */
 static uint32_t g_pk_stride;    /* ring words per sample it was read with */
+static uint32_t g_pk_iq8_word, g_pk_iq8_sh;   /* IQP_FMT_IQ8X1: the record's word and byte shift the antenna sits at */
 static uint32_t g_pk_shift, g_pk_shift_b;     /* b: of the second antenna (IQP_FMT_PH8X2) */
 static uint32_t g_pk_sub;       /* ring bytes of a 1 ms subframe at the bw of the stream */
 static uint16_t g_pk_seq;
@@ -738,6 +739,17 @@ static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32
         for (uint32_t i = 0; i < n; i += 32u) { const uint32_t p = pk_peak8(src[i * stride], src[i * stride + 1u]); pk = p > pk ? p : pk; }
         return pk;
     }
+    if (fmt == IQP_FMT_IQ8X1) {
+        uint16_t *const d = (uint16_t *)(void *)dst;
+        const uint32_t sel = g_pk_iq8_word, sh = g_pk_iq8_sh;
+        uint32_t pk = 0u;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t w = src[i * stride + sel];
+            d[i] = (uint16_t)(w >> sh);
+            if ((i & 15u) == 0u) IQP_PEAK_UPDATE(pk, w);
+        }
+        return pk;
+    }
     if (fmt == IQP_FMT_PH8X2) {
         uint32_t sa = shift & 0xffu, sb = shift >> 8;
         if (sa > IQP_SHIFT_MAX_PHASE8) sa = IQP_SHIFT_MAX_PHASE8;
@@ -791,12 +803,12 @@ static uint32_t pk_pack(uint32_t *rd, uint32_t n, uint32_t stride, uint32_t fmt,
         if (span > n) span = n;
         /* the ring's lines in the cache are older than what the DMA wrote: the whole cache, or for a raw frame only the
          * span about to be read (the whole cache would also write back the frame being built, 4 bytes a sample) */
-        if (cached && (fmt == IQP_FMT_PH8X2 || fmt == IQP_FMT_IQ8X4)) pk_dcache_invalidate(PK_RING_BASE + off, span * step);
+        if (cached && (fmt == IQP_FMT_PH8X2 || fmt == IQP_FMT_IQ8X4 || fmt == IQP_FMT_IQ8X1)) pk_dcache_invalidate(PK_RING_BASE + off, span * step);
         else if (cached) pk_dcache_all(SCB_DCCISW);
         const uint32_t p = pk_span((const uint32_t *)(uintptr_t)(PK_RING_BASE + off), stride, span,
                                    fmt, shift, dst);
         if (p > pk) pk = p;
-        dst += span * (fmt == IQP_FMT_IQ8X4 ? 8u : fmt == IQP_FMT_PH8X2 ? 2u : 1u);
+        dst += span * (fmt == IQP_FMT_IQ8X4 ? 8u : (fmt == IQP_FMT_PH8X2 || fmt == IQP_FMT_IQ8X1) ? 2u : 1u);
         n   -= span;
         off += span * step;
         if (off >= PK_RING_LEN) off = 0u;
@@ -829,9 +841,15 @@ static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *f
     if (*n == 0u) *n = 32752u;
     if (*n > IQP_FRAME_MAX) *n = IQP_FRAME_MAX;
     {
-        *fmt = (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
+        *fmt = (flags & IQP_F_IQ8) ? IQP_FMT_IQ8X1 : (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
                ((flags & IQP_F_COMBINE) && *ant_mask == 0x0fu) ? IQP_FMT_PH8X2 : IQP_FMT_PHASE8;
-        const uint32_t bpp = (*fmt == IQP_FMT_IQ8X4) ? 8u : (*fmt == IQP_FMT_PH8X2) ? 2u : 1u, pre = (*fmt == IQP_FMT_PH8X2) ? IQP_PH8X2_PRELUDE : 0u;
+        if (*fmt == IQP_FMT_IQ8X1) {
+            uint32_t ant = 0u;
+            while (ant < 3u && !(*ant_mask & (1u << ant))) ant++;
+            g_pk_iq8_word = ant >> 1;
+            g_pk_iq8_sh = 16u * (ant & 1u);
+        }
+        const uint32_t bpp = (*fmt == IQP_FMT_IQ8X4) ? 8u : (*fmt == IQP_FMT_IQ8X1 || *fmt == IQP_FMT_PH8X2) ? 2u : 1u, pre = (*fmt == IQP_FMT_PH8X2) ? IQP_PH8X2_PRELUDE : 0u;
         uint32_t total = (*n * bpp + pre + (uint32_t)sizeof(struct iqp_frame_hdr)) & ~1023u;
         if (total < 1024u) total = 1024u;
         *n = (total - pre - (uint32_t)sizeof(struct iqp_frame_hdr)) / bpp;
@@ -964,7 +982,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
     uint32_t cached;
     uint8_t *const buf0 = pk_buffers(flags, &cached);
     const uint32_t need = n * 4u * stride;                          /* ring bytes per frame */
-    const uint32_t frame_bytes = (fmt == IQP_FMT_IQ8X4 ? n * 8u : fmt == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE : n) +
+    const uint32_t frame_bytes = (fmt == IQP_FMT_IQ8X4 ? n * 8u : fmt == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE : fmt == IQP_FMT_IQ8X1 ? n * 2u : n) +
                                  (uint32_t)sizeof(struct iqp_frame_hdr);
     uint8_t *const buf = (g_pk_fast && (flags & (IQP_F_COMBINE | IQP_F_FOUR)) && frame_bytes <= PK_FAST_LEN) ? g_pk_fast : buf0;
     const uint32_t buf_cached = (cached && buf == (uint8_t *)(uintptr_t)PK_OUT_CACHED) ? 1u : 0u;
@@ -985,7 +1003,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         if (bw == 4u || bw == 5u || g_pk_sub == 0u) g_pk_sub = (bw == 5u) ? 2u * PK_SUBFRAME : PK_SUBFRAME;
         g_pk_gw.c4k = g_pk_gw.cpt / (g_pk_sub / 4096u);
         g_pk_len = pk_ring_len(flags);
-        g_pk_ant.on = ant_mask == 0x0fu && fmt != IQP_FMT_IQ8X4;
+        g_pk_ant.on = ant_mask == 0x0fu && fmt != IQP_FMT_IQ8X4 && fmt != IQP_FMT_IQ8X1;
         if (fmt == IQP_FMT_IQ8X4) pk_cal_align();      /* all four in one mode: the records clean */
         pk_start(base, g_pk_ant.on ? pk_antenna_start() : ant_mask, flags);
         g_pk_rd = 0u;

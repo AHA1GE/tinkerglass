@@ -135,6 +135,28 @@ Expected result: HDZero pictures on the goggles, four-antenna combining rather t
 through the stock recorder — at **40–55 ms** glass to glass, against HDZero's own sub-25 ms, and at
 a frame rate the A55s can hold rather than a guaranteed 60.
 
+## Pre-test without hardware
+
+Before a VTX was on the bench, a synthetic HDZero signal was pushed through a model of this path.
+Source: fpvDROID's synthetic transmitter (`kp_gen --hdz`, 720p60, 30 dB SNR, 40 MS/s int16,
+0.3 s). Model: a 257-tap windowed-sinc channel filter at the stated cutoff, then an 8-bit
+quantiser (peak-normalised to ±127, `<<4` back to the decoder's int16). Decoded with `hdz_replay`.
+
+| path | frames | locked | EVM |
+|---|---|---|---|
+| untouched, 40 MS/s int16 | 17 | yes | −25.5 dB |
+| 8-bit, 27 MHz wide (13.5 MHz cutoff) | 17 | yes | −25.4 dB |
+| 8-bit, 24 MHz wide (12 MHz cutoff) | 17 | yes | −15.0 dB |
+| 8-bit, 22 MHz wide (11 MHz cutoff) | 17 | yes | −8.8 dB |
+| 8-bit, 20 MHz wide (10 MHz cutoff) | 16 | yes | −8.0 dB |
+
+Reading, and its limits: **depth is free** (8 bits costs 0.1 dB at this SNR) and **the filter is
+everything** — a 20 MHz-wide path gives up about 17 dB of EVM. It still locks and decodes, so
+gate 1 passes in the weak sense, but with the link budget of a far weaker transmitter. The model
+is a near brick wall, so its transition band is pessimistic; the real RXDFE's −3 dB width and
+skirts decide where between −8 and −15 dB the radio actually lands. The radio has no 40 MHz mode,
+so 20 MHz is the ceiling.
+
 ## Open questions
 
 - Does the HDZero signal survive the 20 MHz mode's filter? (Gate 1.)
