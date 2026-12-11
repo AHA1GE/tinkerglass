@@ -1,0 +1,145 @@
+# HDZero receive on the Goggles 3
+
+Design note. **Nothing here is built, and nothing has been run on hardware.** The numbers are
+either read from the two code bases named below or measured by their authors; each is attributed
+where it appears. This note exists to fix the plan and the order of work, not to claim a result.
+
+## Goal
+
+Receive HDZero's 5.8 GHz video on the goggles' own radio and show it on the video plane, the way
+[`mods/analog`](../mods/analog) shows analog video: no receiver module, no phone, no cable.
+
+Non-goals: transmitting anything (the radio hook has no transmit command and must keep none);
+replacing DJI's O4 link (leaving HDZero restores the stock radio, as leaving analog does today);
+matching HDZero's own latency (see [Gates](#gates)).
+
+## Why not the Wi-Fi module
+
+The obvious-looking route — run [fpvDROID](https://github.com/Auburn/fpvDROID)'s decoder on the
+goggles and let its Wi-Fi chip do the receiving — does not exist:
+
+- fpvDROID receives with an **RTL8812BU** USB adapter driven as an SDR by
+  [wifi-sdr](https://github.com/snokvist/wifi-sdr)/[devourer](https://github.com/OpenIPC/devourer).
+  That works because Realtek's chip lets firmware deliver raw samples.
+- The goggles' Wi-Fi is a **Spreadtrum `sprdwl`** part behind DJI's `dji_network` (see
+  [`mods/network`](../mods/network)), with no raw-sample path and no such work to borrow.
+- The goggles' USB-C is a **device** port (ADB, `sys.usb.config` gadget functions), so an
+  RTL8812BU cannot be attached to them either.
+
+The samples therefore have to come from the radio the goggles already have.
+
+## The radio path we would use
+
+`mods/analog` already proves the architecture end to end:
+
+```
+VTX ))) Sparrow2 RXDFE ── Cortex-M7 hook ──USB bulk──► A55 (DSP) ──► video plane
+```
+
+- `mods/analog/view/load.c` restarts the O4 radio (Sparrow2) the way DJI's service does and adds
+  [`hook/hook.c`](../mods/analog/hook/hook.c) to free RAM of its application core.
+- The hook only receives, streams samples over a USB bulk channel the firmware leaves unused, and
+  is replaced by DJI's firmware on every way out of analog
+  ([safety.md](safety.md), invariant I12).
+- `mods/analog/view/radio.c` is the host side: tune, start a stream, hand frames to the decoder.
+- `mods/analog/view/fm_cvbs_demod.c` is the demodulator — the piece HDZero would replace.
+
+The radio is not an analog receiver with an exposed demodulator; it is a four-receiver front end
+that dumps IQ. OpenDJI describes the same part as an internal SDR with `15.36 / 30.72 / 61.44 MSPS`
+IQ from `RXDFE2/3`, and a third project, [AnalG3N](https://codeberg.org/yi5/AnalG3N), reaches it
+the same way for analog.
+
+## What HDZero needs
+
+From kepyur's decoder, which is the only open implementation of HDZero's PHY
+([`native/dsp/hdz`](https://github.com/Auburn/fpvDROID/tree/main/native/dsp/hdz)):
+
+| | |
+|---|---|
+| OFDM | 1024-point FFT, 889 carriers, cyclic prefix 32 — [`tables.h`](https://github.com/Auburn/fpvDROID/blob/main/native/dsp/hdz/tables.h) |
+| Symbol rate | 27 MS/s wide band, 17 MS/s narrow (540p60) — [`band.h`](https://github.com/Auburn/fpvDROID/blob/main/native/dsp/hdz/band.h) |
+| Occupied bandwidth | 889 carriers at 27 MS/s ≈ **23.4 MHz**, which is why its input is 40 MS/s |
+| Input | int16 I/Q at 40 MS/s, resampled to the band rate |
+| Video | 960×720p60, 720×536 (540p60/90), 1440×1080p30 — a custom intra-only DCT, **not** H.264, so the goggles' hardware decoder does not help |
+| OSD | carried in the data link, drawn over the picture |
+
+## What the radio gives
+
+| | |
+|---|---|
+| Modes | only two: `bw=4` (10 MHz) and `bw=5` (20 MHz); `bw=3` halted L1C, the rest unknown (`hook.c`, `pk_start`) |
+| Sampling | a sample is one 8-byte record — 8-bit I/Q of four antennas; `bw=5` puts one at every second ring word, so **30.72 MS/s** at 244 MB/s of ring (measured) |
+| Today's streams | `RADIO_RATE` after the hook's `[1 1]` decimation of `bw=5`, one byte a sample |
+| Format | phase, 4+4-bit IQ, two-antenna phase pairs, or four-antenna 8-bit IQ (`IQP_FMT_*` in [`view/iq_pack.h`](../mods/analog/view/iq_pack.h)) |
+| Depth | 8 bits per component in the four-antenna format (about the 16-bit samples `>> 4`) |
+| Tuning | 5470.5–5969.5 MHz after `load.c`'s band-4 expansion |
+| USB | bulk interface 10; the analog path runs at ~15 MB/s, and four-antenna 8-bit bursts reached ~123 MB/s in the IQ-capture work on this same hook |
+
+Two consequences:
+
+1. **Tuning covers Raceband, not all of Lowband.** R1–R8, E1, F1, F2, F4 are inside the radio's
+   range; Lowband L1–L3 (5362/5399/5436 MHz) are below it, and L4 (5473 MHz) sits at the edge.
+2. **The signal is wider than the radio's widest mode.** 23.4 MHz of signal through a 20 MHz mode:
+   the sampling rate (30.72 MS/s) is enough, the channel filter's skirts are the open question.
+
+## Gates
+
+Ordered by cost. Each has a pass condition; a failure ends the project at that gate.
+
+### Gate 1 — RF and depth (one afternoon, needs a VTX)
+
+Capture ~1 s of a real HDZero VTX on R1 at `bw=5`, one antenna, 8-bit, and decode it offline.
+
+Pass: kepyur's front end locks (`band_shown`/`acquire`) and decodes frames with an EVM good enough
+for the VTX's modulation. Fail: the 20 MHz path cuts the band edges, or 8-bit quantization costs
+more than the coding gain can pay back.
+
+This is the gate that decides the project, and it needs no new firmware beyond the capture format.
+
+### Gate 2 — transport (the same harness)
+
+A one-antenna 8-bit IQ stream at 30.72 MS/s is 2 bytes a sample, ~61 MB/s: under the ~123 MB/s the
+four-antenna bursts already demonstrate, but nobody has shown it **sustained** with the picture
+running. The hook already has `CMD_PACK_BENCH` to time the packer without USB.
+
+Pass: no ring overruns for a 2 s capture. Fail: the M7 cannot pack it, and only a wider decimation
+or on-radio reduction is left.
+
+### Gate 3 — CPU (the expensive one)
+
+kepyur's decoder needs about 2.4 cores of Cortex-A78 class at 1.65 GHz for 60 fps (measured on a
+Quest 3S; its README has the thread loads). The goggles are four Cortex-A55 at about 1.9 GHz — at
+or below that budget, shared with the radio reader, the display and DJI's UI.
+
+Pass: 960×720p60 with drops only in fades, or 540p60 (720×536, 17 MS/s) at 60 fps. Fail: 30 fps or
+worse at every mode, and the work stops being worth it. 1080p30 is out of reach either way.
+
+### Gate 4 — licence (decide before writing code)
+
+kepyur's decoder is **GPL-2.0**; tinkerglass is **AGPL-3.0-or-later**. Those two do not combine in
+one work. Either kepyur's author grants a compatible licence, or the decoder stays a separate
+GPL-2.0 program fed over a pipe or socket. The second is also the cleaner shape: `dsp/` is
+hardware- and file-free by design.
+
+## If the gates pass
+
+Shape: a second mod (or a mode of `analog`) with its own program, containing
+
+- the radio read and tuning from `radio.c`, unchanged;
+- a new IQ format and stream mode in the hook (one antenna, 8-bit I/Q at 30.72 MS/s);
+- kepyur's `dsp/` as a separate process, fed blocks over a socket, returning RGBX;
+- the video plane and pacing from `screen.c`/`pace.h`, at 60 fps rather than the camera's field rate;
+- the data link's OSD, drawn as HDZero's goggles draw it.
+
+Expected result: HDZero pictures on the goggles, four-antenna combining rather than two, recording
+through the stock recorder — at **40–55 ms** glass to glass, against HDZero's own sub-25 ms, and at
+a frame rate the A55s can hold rather than a guaranteed 60.
+
+## Open questions
+
+- Does the HDZero signal survive the 20 MHz mode's filter? (Gate 1.)
+- Is 8-bit enough for the VTX's higher modulations, or does the front end need the 16-bit ring
+  format at 122.88 MB/s?
+- How much of the decode can run on the M7 or the CP core (AnalG3N offloads analog demod to the CP
+  at 624 MHz), and does any of it fit?
+- Is 30.72 MS/s, resampled to 27, enough — or does the decoder need a true 40 MS/s input?
