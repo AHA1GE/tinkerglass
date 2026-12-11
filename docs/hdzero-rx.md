@@ -105,6 +105,11 @@ running. The hook already has `CMD_PACK_BENCH` to time the packer without USB.
 Pass: no ring overruns for a 2 s capture. Fail: the M7 cannot pack it, and only a wider decimation
 or on-radio reduction is left.
 
+**It does not fit yet.** The shipped hook image already fills the 24 KiB ITCM region: built with
+`-DHOOK_IQ8` the link overflows by 392 bytes (NDK r27c, 490 with r30). About 400 bytes have to come
+out of the image — a format this research build does not need, or a smaller packer — before the
+rate can even be measured.
+
 ### Gate 3 — CPU (the expensive one)
 
 kepyur's decoder needs about 2.4 cores of Cortex-A78 class at 1.65 GHz for 60 fps (measured on a

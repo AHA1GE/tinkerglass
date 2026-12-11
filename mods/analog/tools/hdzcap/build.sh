@@ -24,5 +24,7 @@ fi
   -Wall -Wextra -Wno-unused-parameter \
   -I"$ROOT/mods/analog/view" -I"$ROOT/device/sdk" \
   -o "$OUT/hdzcap" "$HERE/cap.c" "$ROOT/mods/analog/view/radio.c" \
-  -ldl -lm -lpthread
+  -ldl -lm
 echo "built $OUT/hdzcap"
+
+# The hook image that carries IQP_FMT_IQ8X1 does not fit today: see build-hook.sh.

@@ -302,7 +302,9 @@ static uint8_t  g_pk_armed;     /* ring left armed by the last packed stream (IQ
 static uint32_t g_pk_peak;      /* level of the last full frame */
 static uint32_t g_pk_rd;        /* its read offset */
 static uint32_t g_pk_stride;    /* ring words per sample it was read with */
+#ifdef HOOK_IQ8
 static uint32_t g_pk_iq8_word, g_pk_iq8_sh;   /* IQP_FMT_IQ8X1: the record's word and byte shift the antenna sits at */
+#endif
 static uint32_t g_pk_shift, g_pk_shift_b;     /* b: of the second antenna (IQP_FMT_PH8X2) */
 static uint32_t g_pk_sub;       /* ring bytes of a 1 ms subframe at the bw of the stream */
 static uint16_t g_pk_seq;
@@ -739,6 +741,7 @@ static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32
         for (uint32_t i = 0; i < n; i += 32u) { const uint32_t p = pk_peak8(src[i * stride], src[i * stride + 1u]); pk = p > pk ? p : pk; }
         return pk;
     }
+#ifdef HOOK_IQ8
     if (fmt == IQP_FMT_IQ8X1) {
         uint16_t *const d = (uint16_t *)(void *)dst;
         const uint32_t sel = g_pk_iq8_word, sh = g_pk_iq8_sh;
@@ -750,6 +753,7 @@ static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32
         }
         return pk;
     }
+#endif
     if (fmt == IQP_FMT_PH8X2) {
         uint32_t sa = shift & 0xffu, sb = shift >> 8;
         if (sa > IQP_SHIFT_MAX_PHASE8) sa = IQP_SHIFT_MAX_PHASE8;
@@ -841,6 +845,7 @@ static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *f
     if (*n == 0u) *n = 32752u;
     if (*n > IQP_FRAME_MAX) *n = IQP_FRAME_MAX;
     {
+#ifdef HOOK_IQ8
         *fmt = (flags & IQP_F_IQ8) ? IQP_FMT_IQ8X1 : (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
                ((flags & IQP_F_COMBINE) && *ant_mask == 0x0fu) ? IQP_FMT_PH8X2 : IQP_FMT_PHASE8;
         if (*fmt == IQP_FMT_IQ8X1) {
@@ -849,6 +854,10 @@ static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32_t *f
             g_pk_iq8_word = ant >> 1;
             g_pk_iq8_sh = 16u * (ant & 1u);
         }
+#else
+        *fmt = (flags & IQP_F_IQ44) ? IQP_FMT_IQ44 : ((flags & IQP_F_FOUR) && *ant_mask == 0x0fu) ? IQP_FMT_IQ8X4 :
+               ((flags & IQP_F_COMBINE) && *ant_mask == 0x0fu) ? IQP_FMT_PH8X2 : IQP_FMT_PHASE8;
+#endif
         const uint32_t bpp = (*fmt == IQP_FMT_IQ8X4) ? 8u : (*fmt == IQP_FMT_IQ8X1 || *fmt == IQP_FMT_PH8X2) ? 2u : 1u, pre = (*fmt == IQP_FMT_PH8X2) ? IQP_PH8X2_PRELUDE : 0u;
         uint32_t total = (*n * bpp + pre + (uint32_t)sizeof(struct iqp_frame_hdr)) & ~1023u;
         if (total < 1024u) total = 1024u;

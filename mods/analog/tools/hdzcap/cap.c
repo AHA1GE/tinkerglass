@@ -93,7 +93,6 @@ int main(int argc, char **argv)
     } else {
         const long long t0 = now_ms();
         unsigned long long samples = 0, lost = 0, frames = 0;
-        double worst_ms = 0;
         while ((now_ms() - t0) < (long long)(seconds * 1000)) {
             radio_frame_t *f = radio_next(200);
             if (!f) break;
