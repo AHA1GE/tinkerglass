@@ -122,7 +122,7 @@ worse at every mode, and the work stops being worth it. 1080p30 is out of reach 
 ### Gate 4 — licence (decide before writing code)
 
 kepyur's decoder is **GPL-2.0**; tinkerglass is **AGPL-3.0-or-later**. Those two do not combine in
-one work. Either kepyur's author grants a compatible licence, or the decoder stays a separate
+one work — and the same holds for everything built on kepyur, the PitScope detector included. Either the kepyur's author grants a compatible licence, or the decoder stays a separate
 GPL-2.0 program fed over a pipe or socket. The second is also the cleaner shape: `dsp/` is
 hardware- and file-free by design.
 
@@ -161,6 +161,26 @@ gate 1 passes in the weak sense, but with the link budget of a far weaker transm
 is a near brick wall, so its transition band is pessimistic; the real RXDFE's −3 dB width and
 skirts decide where between −8 and −15 dB the radio actually lands. The radio has no 40 MHz mode,
 so 20 MHz is the ceiling.
+
+## Related projects
+
+| project | what it is | what it gives this work |
+|---|---|---|
+| [kepyur](https://github.com/gilankpam/kepyur) | the only open HDZero PHY, GPL-2.0 | the decoder to port (or run beside) |
+| [fpvDROID](https://github.com/Auburn/fpvDROID) | kepyur plus an Android app, and desktop tools | `hdz_replay` and `kp_gen`, which the pre-test above runs on |
+| [Play RX](https://github.com/scerstt/PlayRX) | kepyur on PC/macOS, up to 8 feeds | per-adapter bandwidth (~160 MB/s) and line-by-line low-latency drawing, which the analog mod already does; nothing for the radio |
+| [wifi-sdr](https://github.com/snokvist/wifi-sdr), [devourer](https://github.com/OpenIPC/devourer) | RTL8812BU firmware and userspace driver | tied to that chip; no bearing on Sparrow2 |
+| [FPV-PitScope](https://github.com/Pwn3dP4nd4/FPV-PitScope) | Qt analyzer and race tool on kepyur | a **detector** that finds HDZero from spectrum alone, and a measured reference link |
+
+Two things in FPV-PitScope matter here. It tunes HDZero at **40 MS/s because "its 27 MHz do not fit in 20"**, and
+it measures **−24 dB EVM** on a 25 mW VTX at 3 m — so the −25.4 dB of the untouched pre-test is what a working
+link looks like, and the 20 MHz path's −8 dB is what one costs. That corroborates the gate-1 concern from a
+second implementation.
+
+It also suggests a cheaper first milestone: HDZero **channel detection** needs no decoder. The analog mod's search
+already measures every channel; a 22–31 MHz flat-block test (PitScope's `src/kp_ext/digital_scan.cpp`) tells an
+HDZero VTX from analog and WiFi and names its channel. That is a fraction of the decoder's work and would be
+useful on its own — for finding a pilot, or refusing to start a picture on a channel that holds one.
 
 ## Open questions
 
