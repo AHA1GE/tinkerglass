@@ -82,6 +82,28 @@ Two consequences:
 2. **The signal is wider than the radio's widest mode.** 23.4 MHz of signal through a 20 MHz mode:
    the sampling rate (30.72 MS/s) is enough, the channel filter's skirts are the open question.
 
+### One tune, four chains
+
+The four antennas are four receive chains (`RXDFE0..3`), but not four receivers: they run in
+lockstep on one receive cycle and feed **two dump lanes** (word 0 = `ANT2`, word 1 = `ANT3`), which
+is what OpenDJI calls 2×2 MIMO; the `ant_mask` picks which chain drives which lane. `g_link_ctx`
+holds one `bw_cfg` and one pair of scan slots, `CMD_TUNE_5G` tunes the radio, and the per-antenna
+registers are gain and phase. **There is no per-chain synthesizer**, so two antennas cannot sit on
+two frequencies and cover the band between them — and even with one, a retune costs the RFIC about
+35 ms (two frames at 60 fps), so windows cannot be stitched in time either
+([OpenDJI, RXDFE and IQ streaming](https://github.com/LAP87/OpenDJI/blob/main/findings/sdr/rxdfe-and-iq-streaming.md)).
+
+### The one wider window: `bw_code` 6
+
+L1C has a bandwidth table beyond the two codes the analog mod uses: 15.36 MS/s (`bw=4`),
+30.72 (`bw=5`), **61.44 (`bw=6`, 40 MHz)**, 122.88 (`bw=7`). `bw=6` is exactly the window 23.4 MHz
+needs. It is also untested and guarded: `CMD_SET_BW` accepts only `{4, 5}`, `bw=3` already cost a
+USB timeout and a radio reset on a G3, and the hook hard-codes `tap=1` (the decimated stream) — the
+raw-ADC tap that gives 61.44 MS/s at `bw=5` is not exposed. Two consequences if it were tried: no
+decimation filter, so everything out of band folds in and has to be filtered in software; and
+61.44 MS/s at 8 bits is 122.88 MB/s, the rate the four-antenna bursts reach only in half-second
+pieces.
+
 ## Gates
 
 Ordered by cost. Each has a pass condition; a failure ends the project at that gate.
