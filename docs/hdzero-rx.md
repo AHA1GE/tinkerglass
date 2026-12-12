@@ -119,9 +119,10 @@ more than the coding gain can pay back.
 This is the gate that decides the project, and it needs no new firmware beyond the capture format.
 
 **Try the narrow band first.** 540p60 puts 889 carriers at 17 MS/s — 14.8 MHz, which fits the
-20 MHz mode almost untouched, where the wide band's 23.4 MHz does not. Narrow is also 44 % fewer
-pixels (720×536) and half the transport, so all three gates get easier at once. If the VTX has the
-`narrow` setting, capture both modes on the same trip and compare.
+20 MHz mode untouched: the model above gives it the reference EVM, where the wide band's 23.4 MHz
+loses 17 dB. Narrow is also 44 % fewer pixels (720×536) and half the transport. If the VTX has the
+`narrow` setting, that is the mode to capture first; wide band needs the 40 MHz window (`bw=6`)
+before it is worth anything.
 
 ### Gate 2 — transport (the same harness)
 
@@ -189,6 +190,24 @@ is a near brick wall, so its transition band is pessimistic; the real RXDFE's �
 skirts decide where between −8 and −15 dB the radio actually lands. The radio has no 40 MHz mode,
 so 20 MHz is the ceiling.
 
+### The rate costs nothing, and the narrow band is free
+
+The same signals, sampled the way the goggles would deliver them: 8-bit, filtered, then round-tripped
+40 → 30.72 → 40 MS/s (the radio's 20 MHz rate), 0.2 s each.
+
+| signal | path | frames | EVM |
+|---|---|---|---|
+| 720p60 | 8-bit, 30 MHz wide, 30.72 MS/s | 11 | −25.3 dB |
+| 720p60 | 8-bit, 20 MHz wide, 30.72 MS/s | 10 | −7.7 dB |
+| **540p60** | **8-bit, 30 MHz wide, 30.72 MS/s** | 11 | **−25.1 dB** |
+| **540p60** | **8-bit, 20 MHz wide, 30.72 MS/s** | 11 | **−25.1 dB** |
+
+**30.72 MS/s costs nothing**: 40 → 30.72 → 40 lands on the reference's own EVM, so the sample rate
+is not a gate at all — the 20 MHz filter is the only one. And **the narrow band passes that filter
+untouched** (−25.1 dB either way), because 14.8 MHz fits inside it where the wide band's 23.4 MHz
+loses 17 dB. Narrow is not a compromise to fall back on: on this radio it is the mode that works,
+and it is 44 % cheaper to decode.
+
 ## Related projects
 
 | project | what it is | what it gives this work |
@@ -208,6 +227,29 @@ It also suggests a cheaper first milestone: HDZero **channel detection** needs n
 already measures every channel; a 22–31 MHz flat-block test (PitScope's `src/kp_ext/digital_scan.cpp`) tells an
 HDZero VTX from analog and WiFi and names its channel. That is a fraction of the decoder's work and would be
 useful on its own — for finding a pilot, or refusing to start a picture on a channel that holds one.
+
+## Monday's run
+
+Everything below assumes the analog mod is installed, the goggles are in **ANALOG**, and the VTX
+is on Raceband. Order matters: the narrow band first, because it is the mode the model says works.
+
+1. **Build.** `mods/analog/tools/hdzcap/build.sh` (tool) and `build-hook.sh` (the `-Os` research
+   image, 19,844 bytes). Both need the NDK.
+2. **Load the capture hook.** Push both to `/data/local/tmp`, then
+   `analog_view load /data/local/tmp/radio_hook_iq8.bin`. The picture comes back on it.
+3. **Narrow band, if the VTX has it** (540p60, the VTX's `narrow` setting):
+   `hdzcap 5658 1.0 /data/local/tmp/r1_540.cs8 0`. Expect ~61 MB and ~30.72 MS/s.
+4. **Wide band** (720p60): same command, one channel up or after switching the VTX's mode.
+5. **Offline decode.** Pull the `.cs8` and `.gaps`, then resample 30.72 → 40 MS/s (or straight to
+   27) and run `hdz_replay FILE --offset <vtx−centre> [--band 17]`. Read the first line: frames,
+   `locked`, `evm`, `dropped`, `mode`.
+6. **Only then `bw=6`.** It is guarded (`CMD_SET_BW` refuses it), untested, and `bw=3` already cost
+   a radio reset; treat it as a separate experiment and expect to restart.
+7. **Getting back.** Choosing an O4 aircraft in Select Aircraft restarts the radio with DJI's
+   firmware and tables; a power cycle does it too.
+
+What makes the day a success: step 3 producing a decode near the model's −25 dB, and step 6 either
+producing a 40 MHz window or failing safely.
 
 ## Open questions
 
