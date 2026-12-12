@@ -5,11 +5,9 @@
 #
 #   ./build-hook.sh [OUTDIR]        -> OUTDIR/radio_hook_iq8.bin
 #
-# KNOWN OPEN: it does not fit. With -DHOOK_IQ8 the link fails with
-#   section '.text' will not fit in region 'HOOK_ITCM': overflowed by 392 bytes   (NDK r27c)
-# because the shipped image already fills the 24 KiB region. Before this can run on the goggles,
-# the image has to lose about 400 bytes somewhere (a format this research build does not need, or
-# a smaller packer). Do not flash a hook that does not link.
+# -Os, not the shipped image's -O2: with -O2 the image overflows its 24 KiB region by 392 bytes
+# (NDK r27c), with -Os it is 19,844 bytes and has room. The packer's speed at -Os is not measured
+# yet: time it with CMD_PACK_BENCH before trusting a long capture.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
@@ -24,7 +22,7 @@ if [ ! -x "$BIN/clang" ]; then
   exit 1
 fi
 
-"$BIN/clang" --target=armv7em-none-eabi -mcpu=cortex-m7 -mthumb -mfloat-abi=soft -O2 \
+"$BIN/clang" --target=armv7em-none-eabi -mcpu=cortex-m7 -mthumb -mfloat-abi=soft -Os \
   -ffreestanding -fno-builtin -nostdlib -std=gnu11 -DHOOK_IQ8 \
   -I"$ROOT/mods/analog/view" \
   -Wl,-T,"$ROOT/mods/analog/hook/hook.ld" -Wl,--oformat=binary \

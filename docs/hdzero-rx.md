@@ -96,6 +96,11 @@ more than the coding gain can pay back.
 
 This is the gate that decides the project, and it needs no new firmware beyond the capture format.
 
+**Try the narrow band first.** 540p60 puts 889 carriers at 17 MS/s — 14.8 MHz, which fits the
+20 MHz mode almost untouched, where the wide band's 23.4 MHz does not. Narrow is also 44 % fewer
+pixels (720×536) and half the transport, so all three gates get easier at once. If the VTX has the
+`narrow` setting, capture both modes on the same trip and compare.
+
 ### Gate 2 — transport (the same harness)
 
 A one-antenna 8-bit IQ stream at 30.72 MS/s is 2 bytes a sample, ~61 MB/s: under the ~123 MB/s the
@@ -105,10 +110,10 @@ running. The hook already has `CMD_PACK_BENCH` to time the packer without USB.
 Pass: no ring overruns for a 2 s capture. Fail: the M7 cannot pack it, and only a wider decimation
 or on-radio reduction is left.
 
-**It does not fit yet.** The shipped hook image already fills the 24 KiB ITCM region: built with
-`-DHOOK_IQ8` the link overflows by 392 bytes (NDK r27c, 490 with r30). About 400 bytes have to come
-out of the image — a format this research build does not need, or a smaller packer — before the
-rate can even be measured.
+**It fits at `-Os`.** The shipped image already fills the 24 KiB ITCM region (24,256 bytes at `-O2`),
+so built with `-DHOOK_IQ8` at `-O2` the link overflows by 392 bytes (NDK r27c). At `-Os` the same
+image is 19,844 bytes and has room; the packer's speed at `-Os` is the thing to measure with
+`CMD_PACK_BENCH` before trusting a long capture.
 
 ### Gate 3 — CPU (the expensive one)
 
