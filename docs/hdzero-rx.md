@@ -23,10 +23,20 @@ goggles and let its Wi-Fi chip do the receiving — does not exist:
   That works because Realtek's chip lets firmware deliver raw samples.
 - The goggles' Wi-Fi is a **Spreadtrum `sprdwl`** part behind DJI's `dji_network` (see
   [`mods/network`](../mods/network)), with no raw-sample path and no such work to borrow.
-- The goggles' USB-C is a **device** port (ADB, `sys.usb.config` gadget functions), so an
-  RTL8812BU cannot be attached to them either.
+- The goggles' USB-C is a **USB 2.0 (480 Mbps) device port and a power sink**: the Goggles 3
+  manual gives the port as "USB 2.0 (480 Mbps)", maximum *input* power 9 V / 3 A, and it
+  enumerates as a gadget (RNDIS, mass storage, DUML, ADB, tinkerglass's modes). The 5 Gbps link
+  is internal — the SoC's xHCI hosts the Sparrow2 die (`2ca3:1020`, USB 3.0 5000 Mbps), not the
+  connector. fpvDROID's README says video needs USB 3: 40 MS/s is ~160 MB/s, 20 MS/s ~80 MB/s,
+  against roughly 35–40 MB/s practical on USB 2.0. The "OTG cable" DJI mentions is the one that
+  lets a *phone* be the host.
 
-The samples therefore have to come from the radio the goggles already have.
+So an RTL8812BU cannot be attached to the goggles. The samples therefore have to come from the
+radio the goggles already have — unless the decoder and the dongle live on a separate host (a
+phone, a PC, or a small Linux box with USB 3) and the goggles only display the picture, through
+tinkerglass's PC Display over USB 2.0 (fine for compressed video) or Screen Cast over Wi-Fi. That
+is the "goggles as a monitor" shape: no radio hook and no bandwidth-mode question, at the price of
+a box on the ground and decode + re-encode latency.
 
 ## The radio path we would use
 
